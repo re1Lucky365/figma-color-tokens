@@ -24,6 +24,11 @@ export interface GenerateCardsMessage extends PluginMessage {
   tokens: ColorToken[];
 }
 
+export interface FillSelectedCardMessage extends PluginMessage {
+  type: 'fill-selected-card';
+  token: ColorToken;
+}
+
 export interface SaveTokensMessage extends PluginMessage {
   type: 'save-tokens';
   rawTokens: string;
@@ -41,6 +46,11 @@ export interface TokensLoadedMessage extends PluginMessage {
 export interface CardsGeneratedMessage extends PluginMessage {
   type: 'cards-generated';
   count: number;
+}
+
+export interface CardFilledMessage extends PluginMessage {
+  type: 'card-filled';
+  tokenName: string;
 }
 
 export interface ErrorMessage extends PluginMessage {

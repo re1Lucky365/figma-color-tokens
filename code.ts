@@ -67,9 +67,17 @@ function sendSelectionState() {
   });
 }
 
-// Parse hex color to RGB
+// Parse hex color to RGB (supports both 3 and 6 character hex)
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  // Remove # if present
+  hex = hex.replace(/^#/, '');
+  
+  // Handle 3-character shorthand (e.g., #096 -> #009966)
+  if (hex.length === 3) {
+    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  }
+  
+  const result = /^([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!result) return null;
   
   return {
@@ -77,6 +85,23 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
     g: parseInt(result[2], 16) / 255,
     b: parseInt(result[3], 16) / 255,
   };
+}
+
+// Calculate relative luminance of a color (WCAG formula)
+function getLuminance(rgb: RGB): number {
+  const r = rgb.r <= 0.03928 ? rgb.r / 12.92 : Math.pow((rgb.r + 0.055) / 1.055, 2.4);
+  const g = rgb.g <= 0.03928 ? rgb.g / 12.92 : Math.pow((rgb.g + 0.055) / 1.055, 2.4);
+  const b = rgb.b <= 0.03928 ? rgb.b / 12.92 : Math.pow((rgb.b + 0.055) / 1.055, 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// Determine if text should be black or white based on background color
+function getContrastTextColor(bgColor: RGB): RGB {
+  const luminance = getLuminance(bgColor);
+  // Use white text for dark backgrounds (luminance < 0.5), black for light
+  return luminance < 0.5 
+    ? { r: 1, g: 1, b: 1 }  // White
+    : { r: 0, g: 0, b: 0 }; // Black
 }
 
 // Clone a node
@@ -95,8 +120,25 @@ function applyColorFill(node: SceneNode, color: RGB): void {
   }
 }
 
-// Find and update text nodes with token info
-async function updateTextNodes(node: SceneNode, token: ColorToken): Promise<void> {
+// Apply text color to a text node
+async function applyTextColor(textNode: TextNode, color: RGB): Promise<void> {
+  try {
+    await figma.loadFontAsync(textNode.fontName as FontName);
+  } catch (e) {
+    try {
+      await figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
+      textNode.fontName = { family: 'Inter', style: 'Regular' };
+    } catch (e2) {
+      console.error('Failed to load font for color change:', e2);
+      return;
+    }
+  }
+  
+  textNode.fills = [{ type: 'SOLID', color }];
+}
+
+// Find and update text nodes with token info and apply contrast color
+async function updateTextNodes(node: SceneNode, token: ColorToken, textColor: RGB): Promise<void> {
   if (node.type === 'TEXT') {
     const textNode = node as TextNode;
     const nodeName = textNode.name.toLowerCase();
@@ -121,15 +163,17 @@ async function updateTextNodes(node: SceneNode, token: ColorToken): Promise<void
     // Match text node name to token property - be specific about ColorName and ColorHex
     if (nodeName === 'colorname' || nodeName === 'color-name' || nodeName === 'color name') {
       await loadFontAndSetText(token.name);
+      await applyTextColor(textNode, textColor);
     } else if (nodeName === 'colorhex' || nodeName === 'color-hex' || nodeName === 'color hex' || nodeName === 'colorvalue' || nodeName === 'color-value') {
       await loadFontAndSetText(token.value.toUpperCase());
+      await applyTextColor(textNode, textColor);
     }
   }
   
   // Recursively process children
   if ('children' in node) {
     for (const child of (node as FrameNode).children) {
-      await updateTextNodes(child, token);
+      await updateTextNodes(child, token, textColor);
     }
   }
 }
@@ -175,6 +219,26 @@ function findColorElement(node: SceneNode): SceneNode | null {
   return null;
 }
 
+// Group tokens by their group name
+function groupTokensByGroup(tokens: ColorToken[]): Map<string, ColorToken[]> {
+  const grouped = new Map<string, ColorToken[]>();
+  
+  for (const token of tokens) {
+    const group = token.group;
+    if (!grouped.has(group)) {
+      grouped.set(group, []);
+    }
+    grouped.get(group)!.push(token);
+  }
+  
+  // Sort tokens within each group by shade
+  for (const [group, groupTokens] of grouped) {
+    groupTokens.sort((a, b) => parseInt(a.shade) - parseInt(b.shade));
+  }
+  
+  return grouped;
+}
+
 // Generate color cards from tokens
 async function generateColorCards(tokens: ColorToken[]) {
   const selection = figma.currentPage.selection;
@@ -199,52 +263,75 @@ async function generateColorCards(tokens: ColorToken[]) {
     return;
   }
   
-  // Create a frame to hold all cards
-  const frame = figma.createFrame();
-  frame.name = 'Color Cards';
-  frame.layoutMode = 'HORIZONTAL';
-  frame.layoutWrap = 'WRAP';
-  frame.itemSpacing = 16;
-  frame.counterAxisSpacing = 16;
-  frame.paddingTop = 16;
-  frame.paddingRight = 16;
-  frame.paddingBottom = 16;
-  frame.paddingLeft = 16;
-  frame.primaryAxisSizingMode = 'AUTO';
-  frame.counterAxisSizingMode = 'AUTO';
-  frame.fills = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+  // Group tokens by color group
+  const groupedTokens = groupTokensByGroup(tokens);
+  
+  // Create main container frame (vertical layout for groups)
+  const mainFrame = figma.createFrame();
+  mainFrame.name = 'Color Cards';
+  mainFrame.layoutMode = 'VERTICAL';
+  mainFrame.itemSpacing = 0;
+  mainFrame.paddingTop = 0;
+  mainFrame.paddingRight = 0;
+  mainFrame.paddingBottom = 0;
+  mainFrame.paddingLeft = 0;
+  mainFrame.primaryAxisSizingMode = 'AUTO';
+  mainFrame.counterAxisSizingMode = 'AUTO';
+  mainFrame.fills = [];
   
   // Position frame next to selection
-  frame.x = templateNode.x + templateNode.width + 100;
-  frame.y = templateNode.y;
+  mainFrame.x = templateNode.x + templateNode.width + 100;
+  mainFrame.y = templateNode.y;
   
   let generatedCount = 0;
   
-  for (const token of tokens) {
-    const rgb = hexToRgb(token.value);
-    if (!rgb) continue;
+  // Create a row for each color group
+  for (const [groupName, groupTokens] of groupedTokens) {
+    // Create group row frame (horizontal layout for cards in same group)
+    const groupFrame = figma.createFrame();
+    groupFrame.name = groupName.charAt(0).toUpperCase() + groupName.slice(1);
+    groupFrame.layoutMode = 'HORIZONTAL';
+    groupFrame.itemSpacing = 0;
+    groupFrame.paddingTop = 0;
+    groupFrame.paddingRight = 0;
+    groupFrame.paddingBottom = 0;
+    groupFrame.paddingLeft = 0;
+    groupFrame.primaryAxisSizingMode = 'AUTO';
+    groupFrame.counterAxisSizingMode = 'AUTO';
+    groupFrame.fills = [];
     
-    // Clone the template
-    const card = cloneNode(templateNode);
-    card.name = token.name;
-    
-    // Find and fill color element
-    const colorElement = findColorElement(card);
-    if (colorElement) {
-      applyColorFill(colorElement, rgb);
+    for (const token of groupTokens) {
+      const rgb = hexToRgb(token.value);
+      if (!rgb) continue;
+      
+      // Calculate contrast text color
+      const textColor = getContrastTextColor(rgb);
+      
+      // Clone the template
+      const card = cloneNode(templateNode);
+      card.name = token.name;
+      
+      // Find and fill color element
+      const colorElement = findColorElement(card);
+      if (colorElement) {
+        applyColorFill(colorElement, rgb);
+      }
+      
+      // Update text nodes with contrast color
+      await updateTextNodes(card, token, textColor);
+      
+      // Add to group frame
+      groupFrame.appendChild(card);
+      generatedCount++;
     }
     
-    // Update text nodes
-    updateTextNodes(card, token);
-    
-    // Add to frame
-    frame.appendChild(card);
-    generatedCount++;
+    // Add group frame to main frame
+    mainFrame.appendChild(groupFrame);
   }
   
   // Select the new frame
-  figma.currentPage.selection = [frame];
-  figma.viewport.scrollAndZoomIntoView([frame]);
+  figma.currentPage.selection = [mainFrame];
+  figma.viewport.scrollAndZoomIntoView([mainFrame]);
   
   figma.ui.postMessage({ type: 'cards-generated', count: generatedCount });
 }
@@ -253,6 +340,48 @@ async function generateColorCards(tokens: ColorToken[]) {
 figma.on('selectionchange', () => {
   sendSelectionState();
 });
+
+// Fill selected card with a specific color token
+async function fillSelectedCard(token: ColorToken) {
+  const selection = figma.currentPage.selection;
+  
+  if (selection.length === 0) {
+    figma.ui.postMessage({ type: 'error', message: 'Please select a color card to fill' });
+    return;
+  }
+  
+  const node = selection[0];
+  
+  // Validate it's a valid color card
+  const validation = isValidColorCardTemplate(node);
+  if (!validation.valid) {
+    figma.ui.postMessage({ type: 'error', message: 'Selected element is not a valid color card' });
+    return;
+  }
+  
+  const rgb = hexToRgb(token.value);
+  if (!rgb) {
+    figma.ui.postMessage({ type: 'error', message: 'Invalid color value' });
+    return;
+  }
+  
+  // Calculate contrast text color
+  const textColor = getContrastTextColor(rgb);
+  
+  // Find and fill color element
+  const colorElement = findColorElement(node);
+  if (colorElement) {
+    applyColorFill(colorElement, rgb);
+  }
+  
+  // Update text nodes with contrast color
+  await updateTextNodes(node, token, textColor);
+  
+  // Rename the node
+  node.name = token.name;
+  
+  figma.ui.postMessage({ type: 'card-filled', tokenName: token.name });
+}
 
 // Handle messages from UI
 figma.ui.onmessage = async (msg) => {
@@ -268,6 +397,10 @@ figma.ui.onmessage = async (msg) => {
       
     case 'generate-cards':
       await generateColorCards(msg.tokens);
+      break;
+      
+    case 'fill-selected-card':
+      await fillSelectedCard(msg.token);
       break;
       
     case 'close':

@@ -1,15 +1,16 @@
 import { Component } from './Component';
-import { ComponentProps, ColorGroup } from '../types';
+import { ComponentProps, ColorGroup, ColorToken } from '../types';
 import { ColorCircle } from './ColorCircle';
 
 export interface ColorGroupProps extends ComponentProps {
   group: ColorGroup;
   onToggle: (groupName: string) => void;
+  onColorClick?: (token: ColorToken) => void;
 }
 
 export class ColorGroupComponent extends Component<ColorGroupProps> {
   protected render(): HTMLElement {
-    const { group, onToggle } = this.props;
+    const { group, onToggle, onColorClick } = this.props;
     
     const container = this.createElement('div', { className: 'color-group' });
     
@@ -25,9 +26,9 @@ export class ColorGroupComponent extends Component<ColorGroupProps> {
     const chevron = this.createElement('span', {
       className: `color-group-chevron ${group.expanded ? 'color-group-chevron--expanded' : ''}`,
     });
-    // Chevron SVG
-    chevron.innerHTML = `<svg width="6" height="5" viewBox="0 0 6 5" fill="none">
-      <path d="M3 5L0 0H6L3 5Z" fill="currentColor"/>
+    // Triangle SVG - points right when collapsed, down when expanded
+    chevron.innerHTML = `<svg width="6" height="6" viewBox="0 0 6 6" fill="none">
+      <path d="M0 0L6 3L0 6V0Z" fill="currentColor"/>
     </svg>`;
     header.appendChild(chevron);
     
@@ -38,7 +39,10 @@ export class ColorGroupComponent extends Component<ColorGroupProps> {
       const colorsRow = this.createElement('div', { className: 'color-group-colors' });
       
       group.colors.forEach(token => {
-        const circle = new ColorCircle({ token });
+        const circle = new ColorCircle({ 
+          token,
+          onClick: onColorClick,
+        });
         circle.mount(colorsRow);
         this.children.push(circle);
       });

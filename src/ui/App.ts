@@ -10,6 +10,7 @@ import {
   PluginMessage,
   TokensLoadedMessage,
   CardsGeneratedMessage,
+  CardFilledMessage,
   ErrorMessage,
   SelectionChangedMessage,
 } from './types';
@@ -115,12 +116,20 @@ export class App extends Component {
       const groupComponent = new ColorGroupComponent({
         group,
         onToggle: (groupName) => store.toggleGroupExpanded(groupName),
+        onColorClick: (token) => this.fillSelectedCard(token),
       });
       groupComponent.mount(groupsContainer);
       this.children.push(groupComponent);
     });
 
     container.appendChild(groupsContainer);
+  }
+
+  private fillSelectedCard(token: import('./types').ColorToken): void {
+    this.sendMessage({
+      type: 'fill-selected-card',
+      token,
+    });
   }
 
   protected onMount(): void {
@@ -204,6 +213,9 @@ export class App extends Component {
       case 'cards-generated':
         this.handleCardsGenerated(msg as CardsGeneratedMessage);
         break;
+      case 'card-filled':
+        this.handleCardFilled(msg as CardFilledMessage);
+        break;
       case 'error':
         this.handleError(msg as ErrorMessage);
         break;
@@ -220,14 +232,22 @@ export class App extends Component {
   private handleCardsGenerated(msg: CardsGeneratedMessage): void {
     store.setLoading(false);
     store.setMessage(`Generated ${msg.count} color cards`, 'success');
-    
-    // Auto-dismiss success message after 3 seconds
+    this.autoDismissMessage();
+  }
+
+  private handleCardFilled(msg: CardFilledMessage): void {
+    store.setMessage(`Filled with ${msg.tokenName}`, 'success');
+    this.autoDismissMessage();
+  }
+
+  private autoDismissMessage(): void {
+    // Auto-dismiss success message after 2 seconds
     if (this.messageTimeout) {
       clearTimeout(this.messageTimeout);
     }
     this.messageTimeout = setTimeout(() => {
       store.clearMessage();
-    }, 3000);
+    }, 2000);
   }
 
   private handleError(msg: ErrorMessage): void {
