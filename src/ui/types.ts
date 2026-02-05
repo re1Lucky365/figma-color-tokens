@@ -13,6 +13,23 @@ export interface ColorGroup {
   expanded: boolean;
 }
 
+// Editable color token for Edit view (with unique IDs for drag-drop)
+export interface EditableColorToken {
+  id: string;              // unique identifier for drag-drop
+  name: string;            // e.g., "red-500"
+  value: string;           // e.g., "#fd3921"
+  group: string;           // e.g., "red"
+  shade: string;           // e.g., "500"
+  isPlaceholder?: boolean; // for empty slot at end of group
+}
+
+// Editable color group for Edit view
+export interface EditableColorGroup {
+  id: string;                      // unique identifier for drag-drop
+  name: string;                    // e.g., "Red"
+  colors: EditableColorToken[];
+}
+
 // Message types for Figma plugin communication
 export interface PluginMessage {
   type: string;
@@ -71,10 +88,11 @@ export interface ComponentProps {
 
 // App state
 export interface AppState {
-  currentView: 'preview' | 'edit';
+  currentView: 'preview' | 'edit' | 'raw';
   rawTokens: string;
   parsedTokens: ColorToken[];
   colorGroups: ColorGroup[];
+  editableGroups: EditableColorGroup[];
   isLoading: boolean;
   hasSelection: boolean;
   isValidTemplate: boolean;

@@ -3,6 +3,7 @@ import { Tabs } from './components/Tabs';
 import { Button } from './components/Button';
 import { TokenEditor } from './components/TokenEditor';
 import { ColorGroupComponent } from './components/ColorGroupComponent';
+import { ColorGroupsEditor } from './components/ColorGroupsEditor';
 import { Message } from './components/Message';
 import { EmptyState } from './components/EmptyState';
 import { store } from './state/Store';
@@ -21,8 +22,10 @@ export class App extends Component {
   private generateButton!: Button;
   private messageComponent!: Message;
   private unsubscribe?: () => void;
-  private currentView: 'preview' | 'edit' = 'edit';
+  private currentView: 'preview' | 'edit' | 'raw' = 'raw';
   private messageTimeout?: ReturnType<typeof setTimeout>;
+  private colorGroupsSnapshot: string = '';
+  private editableGroupsSnapshot: string = '';
 
   constructor() {
     super({});
@@ -34,6 +37,8 @@ export class App extends Component {
     const root = this.createElement('div', { className: 'app-root' });
     const state = store.getState();
     this.currentView = state.currentView;
+    this.colorGroupsSnapshot = JSON.stringify(state.colorGroups);
+    this.editableGroupsSnapshot = JSON.stringify(state.editableGroups);
 
     // Tabs
     this.tabs = new Tabs({
@@ -47,10 +52,12 @@ export class App extends Component {
     // Content area
     const content = this.createElement('div', { className: 'content' });
 
-    if (state.currentView === 'edit') {
+    if (state.currentView === 'preview') {
+      this.renderPreviewView(content, state);
+    } else if (state.currentView === 'edit') {
       this.renderEditView(content, state);
     } else {
-      this.renderPreviewView(content, state);
+      this.renderRawView(content, state);
     }
 
     root.appendChild(content);
@@ -90,7 +97,7 @@ export class App extends Component {
     return root;
   }
 
-  private renderEditView(container: HTMLElement, state: ReturnType<typeof store.getState>): void {
+  private renderRawView(container: HTMLElement, state: ReturnType<typeof store.getState>): void {
     this.tokenEditor = new TokenEditor({
       value: state.rawTokens,
       onChange: (value) => {
@@ -100,6 +107,41 @@ export class App extends Component {
       placeholder: '--color-red-500: #fd3921;\n--color-green-500: #4ac264;\n--color-sky-500: #3e85ec;',
     });
     this.tokenEditor.mount(container);
+  }
+
+  private renderEditView(container: HTMLElement, state: ReturnType<typeof store.getState>): void {
+    const editor = new ColorGroupsEditor({
+      groups: state.editableGroups,
+      onGroupNameChange: (groupId, newName) => {
+        store.updateGroupName(groupId, newName);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+      onTokenNameChange: (groupId, tokenId, newName) => {
+        store.updateTokenName(groupId, tokenId, newName);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+      onTokenHexChange: (groupId, tokenId, newHex) => {
+        store.updateTokenHex(groupId, tokenId, newHex);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+      onPlaceholderFilled: (groupId, name, hex) => {
+        store.addTokenToGroup(groupId, name, hex);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+      onAddGroup: () => {
+        store.addNewGroup();
+      },
+      onReorderGroups: (fromIndex, toIndex) => {
+        store.reorderGroups(fromIndex, toIndex);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+      onReorderTokens: (groupId, fromIndex, toIndex) => {
+        store.reorderTokens(groupId, fromIndex, toIndex);
+        this.sendMessage({ type: 'save-tokens', rawTokens: store.getState().rawTokens });
+      },
+    });
+    editor.mount(container);
+    this.children.push(editor);
   }
 
   private renderPreviewView(container: HTMLElement, state: ReturnType<typeof store.getState>): void {
@@ -151,6 +193,21 @@ export class App extends Component {
   private handleStateChange(state: ReturnType<typeof store.getState>): void {
     // Check if view changed - need full rerender
     if (state.currentView !== this.currentView) {
+      this.rerender();
+      return;
+    }
+
+    // Re-render preview view when color groups change (e.g., expand/collapse)
+    const newColorGroupsSnapshot = JSON.stringify(state.colorGroups);
+    if (state.currentView === 'preview' && newColorGroupsSnapshot !== this.colorGroupsSnapshot) {
+      this.rerender();
+      return;
+    }
+
+    // Re-render edit view when editable groups structurally change (new groups, new tokens, reorder)
+    // But NOT on every edit (typing in inputs) - those updates don't trigger notifyListeners
+    const newEditableGroupsSnapshot = JSON.stringify(state.editableGroups);
+    if (state.currentView === 'edit' && newEditableGroupsSnapshot !== this.editableGroupsSnapshot) {
       this.rerender();
       return;
     }

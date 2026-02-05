@@ -2,8 +2,8 @@ import { Component } from './Component';
 import { ComponentProps } from '../types';
 
 export interface TabsProps extends ComponentProps {
-  activeTab: 'preview' | 'edit';
-  onTabChange: (tab: 'preview' | 'edit') => void;
+  activeTab: 'preview' | 'edit' | 'raw';
+  onTabChange: (tab: 'preview' | 'edit' | 'raw') => void;
 }
 
 export class Tabs extends Component<TabsProps> {
@@ -26,8 +26,15 @@ export class Tabs extends Component<TabsProps> {
       onClick: () => onTabChange('edit'),
     }, 'Edit');
     
+    // Raw tab (previously "Edit")
+    const rawTab = this.createElement('button', {
+      className: `tab ${activeTab === 'raw' ? 'tab--active' : ''}`,
+      onClick: () => onTabChange('raw'),
+    }, 'Raw');
+    
     tabs.appendChild(previewTab);
     tabs.appendChild(editTab);
+    tabs.appendChild(rawTab);
     container.appendChild(tabs);
     
     // Divider

@@ -1,4 +1,4 @@
-import { AppState, ColorToken, ColorGroup } from '../types';
+import { AppState, ColorToken, ColorGroup, EditableColorGroup, EditableColorToken } from '../types';
 
 type StateListener<T = AppState> = (state: T) => void;
 
@@ -44,6 +44,54 @@ function groupTokens(tokens: ColorToken[]): ColorGroup[] {
     colors: colors.sort((a, b) => parseInt(a.shade) - parseInt(b.shade)),
     expanded: true, // Default to expanded
   }));
+}
+
+/**
+ * Convert color groups to editable format with unique IDs
+ */
+function toEditableGroups(colorGroups: ColorGroup[]): EditableColorGroup[] {
+  let tokenIdCounter = 0;
+  
+  return colorGroups.map((group, groupIndex) => ({
+    id: `group-${groupIndex}`,
+    name: group.name,
+    colors: [
+      ...group.colors.map((token) => ({
+        id: `token-${tokenIdCounter++}`,
+        name: token.name,
+        value: token.value,
+        group: token.group,
+        shade: token.shade,
+      })),
+      // Add placeholder for adding new colors
+      {
+        id: `placeholder-${groupIndex}`,
+        name: '',
+        value: '',
+        group: group.name.toLowerCase(),
+        shade: '',
+        isPlaceholder: true,
+      },
+    ],
+  }));
+}
+
+/**
+ * Convert editable groups back to raw CSS tokens string
+ */
+function editableGroupsToRawTokens(editableGroups: EditableColorGroup[]): string {
+  const lines: string[] = [];
+  
+  editableGroups.forEach(group => {
+    group.colors.forEach(token => {
+      if (!token.isPlaceholder && token.value) {
+        const hex = token.value.startsWith('#') ? token.value : `#${token.value}`;
+        lines.push(`--color-${token.name}: ${hex};`);
+      }
+    });
+  });
+  
+  return lines.join('\n');
 }
 
 export class Store {
@@ -98,14 +146,15 @@ export class Store {
 
   // Convenience methods
 
-  public setCurrentView(view: 'preview' | 'edit'): void {
+  public setCurrentView(view: 'preview' | 'edit' | 'raw'): void {
     this.setState({ currentView: view });
   }
 
   public setRawTokens(rawTokens: string): void {
     const parsedTokens = parseColorTokens(rawTokens);
     const colorGroups = groupTokens(parsedTokens);
-    this.setState({ rawTokens, parsedTokens, colorGroups });
+    const editableGroups = toEditableGroups(colorGroups);
+    this.setState({ rawTokens, parsedTokens, colorGroups, editableGroups });
   }
 
   public setLoading(isLoading: boolean): void {
@@ -137,14 +186,201 @@ export class Store {
   public getParsedTokens(): ColorToken[] {
     return this.state.parsedTokens;
   }
+
+  // Editable groups methods
+
+  public getEditableGroups(): EditableColorGroup[] {
+    return this.state.editableGroups;
+  }
+
+  public updateGroupName(groupId: string, newName: string): void {
+    const editableGroups = this.state.editableGroups.map(group => {
+      if (group.id === groupId) {
+        // Update group name and all token names to reflect new group
+        return {
+          ...group,
+          name: newName,
+          colors: group.colors.map(token => {
+            if (token.isPlaceholder) {
+              return { ...token, group: newName.toLowerCase() };
+            }
+            // Update token name to use new group name
+            const oldGroupName = token.group;
+            const newGroupName = newName.toLowerCase();
+            // Replace group part in token name: "red-500" -> "blue-500" if group renamed to "blue"
+            const newTokenName = token.name.replace(new RegExp(`^${oldGroupName}-`), `${newGroupName}-`);
+            return {
+              ...token,
+              name: newTokenName,
+              group: newGroupName,
+            };
+          }),
+        };
+      }
+      return group;
+    });
+    // Update without triggering re-parse to avoid re-render
+    this.state = { ...this.state, editableGroups };
+    this.syncToRawTokensOnly();
+  }
+
+  public updateTokenName(groupId: string, tokenId: string, newName: string): void {
+    const editableGroups = this.state.editableGroups.map(group => {
+      if (group.id === groupId) {
+        return {
+          ...group,
+          colors: group.colors.map(token => {
+            if (token.id === tokenId) {
+              // Parse name to extract group and shade
+              const parts = newName.split('-');
+              const shade = parts[parts.length - 1];
+              return { ...token, name: newName, shade };
+            }
+            return token;
+          }),
+        };
+      }
+      return group;
+    });
+    // Update without triggering re-parse to avoid re-render
+    this.state = { ...this.state, editableGroups };
+    this.syncToRawTokensOnly();
+  }
+
+  public updateTokenHex(groupId: string, tokenId: string, newHex: string): void {
+    const editableGroups = this.state.editableGroups.map(group => {
+      if (group.id === groupId) {
+        return {
+          ...group,
+          colors: group.colors.map(token => {
+            if (token.id === tokenId) {
+              const hex = newHex.startsWith('#') ? newHex : `#${newHex}`;
+              return { ...token, value: hex };
+            }
+            return token;
+          }),
+        };
+      }
+      return group;
+    });
+    // Update without triggering re-parse to avoid re-render
+    this.state = { ...this.state, editableGroups };
+    this.syncToRawTokensOnly();
+  }
+
+  public addNewGroup(): void {
+    const newGroupId = `group-${Date.now()}`;
+    const newGroup: EditableColorGroup = {
+      id: newGroupId,
+      name: 'New',
+      colors: [
+        {
+          id: `placeholder-${newGroupId}`,
+          name: '',
+          value: '',
+          group: 'new',
+          shade: '',
+          isPlaceholder: true,
+        },
+      ],
+    };
+    
+    this.setState({
+      editableGroups: [...this.state.editableGroups, newGroup],
+    });
+    // Trigger re-render for new group
+    this.notifyListeners();
+  }
+
+  public addTokenToGroup(groupId: string, name: string, hex: string): void {
+    const editableGroups = this.state.editableGroups.map(group => {
+      if (group.id === groupId) {
+        const newTokenId = `token-${Date.now()}`;
+        const parts = name.split('-');
+        const shade = parts[parts.length - 1];
+        
+        const newToken: EditableColorToken = {
+          id: newTokenId,
+          name,
+          value: hex.startsWith('#') ? hex : `#${hex}`,
+          group: group.name.toLowerCase(),
+          shade,
+        };
+        
+        // Insert before placeholder
+        const colors = group.colors.filter(t => !t.isPlaceholder);
+        colors.push(newToken);
+        
+        // Re-add placeholder
+        colors.push({
+          id: `placeholder-${group.id}`,
+          name: '',
+          value: '',
+          group: group.name.toLowerCase(),
+          shade: '',
+          isPlaceholder: true,
+        });
+        
+        return { ...group, colors };
+      }
+      return group;
+    });
+    
+    this.setState({ editableGroups });
+    this.syncToRawTokens();
+    // Trigger re-render for new token
+    this.notifyListeners();
+  }
+
+  public reorderTokens(groupId: string, fromIndex: number, toIndex: number): void {
+    const editableGroups = this.state.editableGroups.map(group => {
+      if (group.id === groupId) {
+        const colors = [...group.colors];
+        const [moved] = colors.splice(fromIndex, 1);
+        colors.splice(toIndex, 0, moved);
+        return { ...group, colors };
+      }
+      return group;
+    });
+    this.setState({ editableGroups });
+    this.syncToRawTokens();
+    // Trigger re-render for reordered tokens
+    this.notifyListeners();
+  }
+
+  public reorderGroups(fromIndex: number, toIndex: number): void {
+    const editableGroups = [...this.state.editableGroups];
+    const [moved] = editableGroups.splice(fromIndex, 1);
+    editableGroups.splice(toIndex, 0, moved);
+    this.setState({ editableGroups });
+    this.syncToRawTokens();
+    // Trigger re-render for reordered groups
+    this.notifyListeners();
+  }
+
+  private syncToRawTokens(): void {
+    const rawTokens = editableGroupsToRawTokens(this.state.editableGroups);
+    const parsedTokens = parseColorTokens(rawTokens);
+    const colorGroups = groupTokens(parsedTokens);
+    this.state = { ...this.state, rawTokens, parsedTokens, colorGroups };
+  }
+
+  private syncToRawTokensOnly(): void {
+    const rawTokens = editableGroupsToRawTokens(this.state.editableGroups);
+    const parsedTokens = parseColorTokens(rawTokens);
+    const colorGroups = groupTokens(parsedTokens);
+    this.state = { ...this.state, rawTokens, parsedTokens, colorGroups };
+    // Don't notify listeners - avoid re-render while typing
+  }
 }
 
 // Create a singleton store instance
 export const store = new Store({
-  currentView: 'edit',
+  currentView: 'raw',
   rawTokens: '',
   parsedTokens: [],
   colorGroups: [],
+  editableGroups: [],
   isLoading: false,
   hasSelection: false,
   isValidTemplate: false,
